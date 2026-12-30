@@ -1,5 +1,6 @@
 
 import sys
+from pathlib import Path
 
 from PySide6.QtCore import QObject
 from PySide6.QtGui import QAction, QIcon
@@ -13,6 +14,16 @@ from PySide6.QtWidgets import (
 from storage import NoteStorage
 from sticky_note import StickyNoteWindow
 from organizer import OrganizerWindow
+from settings import WindowsStartup
+
+
+APP_NAME = "StickySpace"
+
+ICON_PATH = (
+    Path(__file__).resolve().parent
+    / "assets"
+    / "stickyspace.ico"
+)
 
 
 class StickySpaceApp(QObject):
@@ -21,8 +32,19 @@ class StickySpaceApp(QObject):
         super().__init__()
 
         self.app = QApplication.instance()
-        self.app.setApplicationName("StickySpace")
+        self.app.setApplicationName(APP_NAME)
         self.app.setQuitOnLastWindowClosed(False)
+
+        # Load custom application icon.
+        if ICON_PATH.exists():
+            self.app_icon = QIcon(str(ICON_PATH))
+        else:
+            self.app_icon = self.app.style().standardIcon(
+                self.app.style().StandardPixmap.SP_FileIcon
+            )
+            print("Custom icon not found:", ICON_PATH)
+
+        self.app.setWindowIcon(self.app_icon)
 
         self.storage = NoteStorage()
 
@@ -30,6 +52,7 @@ class StickySpaceApp(QObject):
         self.note_windows = {}
 
         self.organizer = OrganizerWindow(self.storage)
+        self.organizer.setWindowIcon(self.app_icon)
 
         self.connect_organizer()
         self.setup_tray()
@@ -45,6 +68,7 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def connect_organizer(self):
+
         self.organizer.new_note_requested.connect(
             self.create_note
         )
@@ -70,6 +94,7 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def create_note(self):
+
         note = self.storage.create_note()
         note_id = note["id"]
 
@@ -81,6 +106,7 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def open_note(self, note_id):
+
         note = self.storage.get_note(note_id)
 
         if note is None:
@@ -89,16 +115,20 @@ class StickySpaceApp(QObject):
                 "Note Not Found",
                 "This note no longer exists."
             )
+
             self.organizer.refresh_notes()
             return
 
         window = self.note_windows.get(note_id)
 
         if window is None:
+
             window = StickyNoteWindow(
                 note_id,
                 self.storage
             )
+
+            window.setWindowIcon(self.app_icon)
 
             window.note_changed.connect(
                 self.on_note_changed
@@ -131,12 +161,15 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def delete_note(self, note_id):
+
         window = self.note_windows.get(note_id)
 
         if window is not None:
+
             window.save_timer.stop()
             window.hide()
             window.deleteLater()
+
             del self.note_windows[note_id]
 
         self.storage.delete_note(note_id)
@@ -148,6 +181,7 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def restore_desktop_notes(self):
+
         notes = self.storage.get_desktop_notes()
 
         for note in notes:
@@ -158,9 +192,11 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def show_all_notes(self):
+
         notes = self.storage.get_all_notes()
 
         for note in notes:
+
             if note.get("keep_on_desktop", False):
                 self.open_note(note["id"])
 
@@ -171,7 +207,9 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def hide_all_notes(self):
+
         for window in list(self.note_windows.values()):
+
             if window.isVisible():
                 window.hide()
 
@@ -182,47 +220,104 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def open_organizer(self):
+
         self.organizer.show()
         self.organizer.raise_()
         self.organizer.activateWindow()
         self.organizer.refresh_notes()
 
     # --------------------------------------------------
+    # Windows startup
+    # --------------------------------------------------
+
+    def toggle_startup(self, checked):
+
+        if checked:
+            success = WindowsStartup.enable()
+        else:
+            success = WindowsStartup.disable()
+
+        if not success:
+
+            QMessageBox.warning(
+                self.organizer,
+                "Startup Setting",
+                "Could not change the Windows startup setting."
+            )
+
+            # Restore the actual Windows setting.
+            self.startup_action.setChecked(
+                WindowsStartup.is_enabled()
+            )
+
+    # --------------------------------------------------
     # System tray
     # --------------------------------------------------
 
     def setup_tray(self):
+
         self.tray = QSystemTrayIcon(self.app)
 
-        icon = self.app.style().standardIcon(
-            self.app.style().StandardPixmap.SP_FileIcon
-        )
-
-        self.tray.setIcon(icon)
+        self.tray.setIcon(self.app_icon)
         self.tray.setToolTip("StickySpace")
 
         menu = QMenu()
 
+        # Open organizer.
         open_action = QAction("Open Organizer", self)
+
         open_action.triggered.connect(
             self.open_organizer
         )
 
+        # Create note.
         new_action = QAction("Create New Note", self)
+
         new_action.triggered.connect(
             self.create_note
         )
 
-        show_action = QAction("Show All Desktop Notes", self)
+        # Show all desktop notes.
+        show_action = QAction(
+            "Show All Desktop Notes",
+            self
+        )
+
         show_action.triggered.connect(
             self.show_all_notes
         )
 
+        # Hide all notes.
         hide_action = QAction("Hide All Notes", self)
+
         hide_action.triggered.connect(
             self.hide_all_notes
         )
 
+        # Windows startup option.
+        self.startup_action = QAction(
+            "Launch at Windows Startup",
+            self
+        )
+
+        self.startup_action.setCheckable(True)
+
+        self.startup_action.setChecked(
+            WindowsStartup.is_enabled()
+        )
+
+        self.startup_action.toggled.connect(
+            self.toggle_startup
+        )
+
+        # Quit.
+        quit_action = QAction("Quit StickySpace", self)
+
+        quit_action.triggered.connect(
+            self.quit_application
+        )
+
+        # Build tray menu.
         menu.addAction(open_action)
         menu.addAction(new_action)
 
@@ -233,10 +328,9 @@ class StickySpaceApp(QObject):
 
         menu.addSeparator()
 
-        quit_action = QAction("Quit StickySpace", self)
-        quit_action.triggered.connect(
-            self.quit_application
-        )
+        menu.addAction(self.startup_action)
+
+        menu.addSeparator()
 
         menu.addAction(quit_action)
 
@@ -248,11 +342,17 @@ class StickySpaceApp(QObject):
 
         self.tray.show()
 
-    def on_tray_activated(self, reason):
-        if reason == QSystemTrayIcon.ActivationReason.Trigger:
-            self.open_organizer()
+    # --------------------------------------------------
+    # Tray activation
+    # --------------------------------------------------
 
-        elif reason == QSystemTrayIcon.ActivationReason.DoubleClick:
+    def on_tray_activated(self, reason):
+
+        if reason in (
+            QSystemTrayIcon.ActivationReason.Trigger,
+            QSystemTrayIcon.ActivationReason.DoubleClick
+        ):
+
             self.open_organizer()
 
     # --------------------------------------------------
@@ -260,7 +360,9 @@ class StickySpaceApp(QObject):
     # --------------------------------------------------
 
     def quit_application(self):
+
         for window in list(self.note_windows.values()):
+
             window.save_timer.stop()
             window.save_note()
 
@@ -278,10 +380,13 @@ if __name__ == "__main__":
     app = QApplication(sys.argv)
 
     try:
+
         stickyspace = StickySpaceApp()
+
         sys.exit(app.exec())
 
     except Exception as error:
+
         QMessageBox.critical(
             None,
             "StickySpace Error",
